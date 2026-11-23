@@ -1,0 +1,78 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Databricks",
+        "data": {
+          "server_hostname": "Server Hostname",
+          "http_path": "HTTP Path",
+          "access_token": "Access Token",
+          "catalog": "Catalog",
+          "schema": "Schema",
+          "table": "Table",
+          "dbx_volumes_path": "Databricks Volumes Path"
+        },
+        "data_description": {
+          "server_hostname": "Databricks workspace hostname, e.g. adb-xxxx.azuredatabricks.net",
+          "http_path": "SQL warehouse HTTP path, e.g. /sql/1.0/warehouses/xxxx",
+          "access_token": "Databricks personal access token",
+          "dbx_volumes_path": "Target path in Databricks Volumes used for parquet staging, e.g. /Volumes/catalog/schema/volume/"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect to Databricks",
+        "data": {
+          "access_token": "Access Token"
+        },
+        "data_description": {
+          "access_token": "Provide a new Databricks personal access token"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This Databricks target is already configured."
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to Databricks after retrying for ~30 seconds. Please ensure the SQL warehouse is running and verify the server hostname and HTTP path.",
+      "invalid_auth": "Authentication failed. Please check your access token."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sync Options",
+        "data": {
+          "entity_like": "Entity Filter",
+          "chunk_size": "Chunk Size",
+          "keep_local_file": "Keep Local Parquet File After Upload",
+          "local_path": "Local Staging Path",
+          "sync_metadata": "Sync rooms, floors and entity metadata",
+          "sync_statistics": "Sync long-term statistics (hourly history)",
+          "auto_sync_enabled": "Enable Automatic Periodic Sync",
+          "auto_sync_interval_minutes": "Automatic Sync Interval (minutes)"
+        },
+        "data_description": {
+          "entity_like": "SQL LIKE pattern to filter entities, e.g. sensor.%",
+          "chunk_size": "Number of rows per extraction chunk (1 000 – 500 000)",
+          "local_path": "Local directory used for temporary parquet staging",
+          "sync_statistics": "Uploads hourly long-term statistics incrementally to the ha_statistics table. The first run uploads all available history",
+          "sync_metadata": "Uploads room, floor, entity and Energy configuration names to your Databricks workspace",
+          "auto_sync_interval_minutes": "How often the integration triggers sync automatically"
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "sync_now": {
+        "name": "Databricks Sync"
+      }
+    }
+  },
+  "issues": {
+    "sync_failed": {
+      "title": "Databricks sync failed",
+      "description": "The upload to **{target}** failed.\n\nError: `{error}`\n\nThe issue clears itself after the next successful sync. Check the Home Assistant log for details (a 4xx response body is logged at warning level)."
+    }
+  }
+}

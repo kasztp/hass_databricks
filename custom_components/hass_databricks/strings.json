@@ -68,5 +68,11 @@
         "name": "Databricks Sync"
       }
     }
+  },
+  "issues": {
+    "sync_failed": {
+      "title": "Databricks sync failed",
+      "description": "The upload to **{target}** failed.\n\nError: `{error}`\n\nThe issue clears itself after the next successful sync. Check the Home Assistant log for details (a 4xx response body is logged at warning level)."
+    }
   }
 }
