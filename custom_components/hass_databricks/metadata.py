@@ -8,6 +8,7 @@ runs on the event loop; only file I/O goes through the executor.
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 import logging
 import os
@@ -282,13 +283,34 @@ def _write_jsonl(path: str, rows: list[dict]) -> None:
             f.write(json.dumps(row) + "\n")
 
 
-async def run_metadata_sync(request: SyncRequest) -> dict:
-    """Replace the four ha_* snapshot tables. Returns row counts and errors.
+def _digest(rows: list[dict]) -> str:
+    return hashlib.sha256(
+        json.dumps(rows, sort_keys=True, default=str).encode()
+    ).hexdigest()
 
-    A failure in one table does not stop the others; errors are reported in the
-    result rather than raised.
+
+async def run_metadata_sync(
+    request: SyncRequest, previous_hashes: dict[str, str] | None = None
+) -> dict:
+    """Replace the ha_* snapshot tables whose content changed.
+
+    Tables whose content hash equals ``previous_hashes`` are skipped; when none
+    changed, no SQL is run at all (so an idle warehouse stays stopped). Returns
+    ``{"tables": row counts of loaded tables, "errors": ..., "unchanged": [...],
+    "hashes": new hashes of the tables loaded successfully}``. A failure in one
+    table does not stop the others; errors are reported rather than raised.
     """
-    snapshots = await collect_snapshots(request.hass)
+    all_snapshots = await collect_snapshots(request.hass)
+    previous_hashes = previous_hashes or {}
+    digests = {t: _digest(rows) for t, rows in all_snapshots.items()}
+    snapshots = {
+        t: rows
+        for t, rows in all_snapshots.items()
+        if previous_hashes.get(t) != digests[t]
+    }
+    unchanged = sorted(set(all_snapshots) - set(snapshots))
+    if not snapshots:
+        return {"tables": {}, "errors": {}, "unchanged": unchanged, "hashes": {}}
 
     stamp = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
     job_id = f"metadata_{stamp}"
@@ -347,4 +369,9 @@ async def run_metadata_sync(request: SyncRequest) -> dict:
         except Exception:  # pylint: disable=broad-except
             pass
 
-    return {"tables": counts, "errors": errors}
+    return {
+        "tables": counts,
+        "errors": errors,
+        "unchanged": unchanged,
+        "hashes": {t: digests[t] for t in counts},
+    }

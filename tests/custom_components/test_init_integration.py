@@ -654,7 +654,83 @@ def test_extras_summary_reports_counts_and_failures():
     assert _extras_summary(None, None) == ""
     ok = _extras_summary({"tables": {"a": 1, "b": 2}, "errors": {}}, {"rows": 2010801})
     assert ok == ", 2,010,801 statistics, 2 metadata tables"
+    assert (
+        _extras_summary({"tables": {}, "errors": {}, "unchanged": ["a"]}, None)
+        == ", metadata unchanged"
+    )
     bad = _extras_summary(
         {"tables": {"a": 1}, "errors": {"b": "boom"}}, {"rows": 0, "error": "x"}
     )
     assert bad == ", statistics failed, 1 metadata tables, 1 failed"
+
+
+def _setup_with_schedule(options):
+    """Run setup with timed scheduling; return (entry, time_change mock, calls)."""
+    hass = _build_hass()
+    entry = _build_entry(auto_sync=True)
+    entry.options.update(options)
+    DummyStore.initial_data = {}
+    DummyStore.instances = []
+    unsubs = []
+
+    def _fake_time_change(_hass, callback, **kwargs):
+        unsub = mock.MagicMock()
+        unsubs.append((kwargs, callback, unsub))
+        return unsub
+
+    async def _run():
+        with mock.patch("custom_components.hass_databricks.Store", DummyStore):
+            with _mock_conn_success():
+                with mock.patch(
+                    "custom_components.hass_databricks.async_track_time_change",
+                    side_effect=_fake_time_change,
+                ):
+                    await async_setup_entry(hass, entry)
+
+    asyncio.run(_run())
+    return entry, unsubs
+
+
+def test_daily_schedule_registers_one_trigger_per_time_and_unsubscribes_all():
+    entry, calls = _setup_with_schedule(
+        {"auto_sync_mode": "daily", "auto_sync_times": "03:00, 15:30"}
+    )
+    assert [c[0] for c in calls] == [
+        {"hour": 3, "minute": 0, "second": 0},
+        {"hour": 15, "minute": 30, "second": 0},
+    ]
+    entry.runtime_data.unsub_auto_sync()
+    assert all(c[2].called for c in calls)
+
+
+def test_weekly_schedule_only_fires_on_selected_days():
+    from datetime import datetime, timezone
+
+    entry, calls = _setup_with_schedule(
+        {
+            "auto_sync_mode": "weekly",
+            "auto_sync_times": "03:00",
+            "auto_sync_weekdays": ["mon"],
+        }
+    )
+    callback = calls[0][1]
+    monday = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    assert monday.weekday() == 0
+    tuesday = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    with mock.patch(
+        "custom_components.hass_databricks.dt_util.as_local", side_effect=lambda d: d
+    ), mock.patch(
+        "custom_components.hass_databricks.Store", DummyStore
+    ), _mock_conn_success(), mock.patch(
+        "custom_components.hass_databricks.pipeline.run_sync_pipeline",
+        side_effect=HomeAssistantError("boom"),
+    ) as pipeline:
+        asyncio.run(callback(tuesday))
+        assert pipeline.await_count == 0
+        asyncio.run(callback(monday))
+        assert pipeline.await_count == 1
+
+
+def test_invalid_schedule_times_make_setup_retry():
+    with pytest.raises(ConfigEntryNotReady):
+        _setup_with_schedule({"auto_sync_mode": "daily", "auto_sync_times": "25:99"})

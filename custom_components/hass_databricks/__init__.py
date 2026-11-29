@@ -15,14 +15,22 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
+from homeassistant.helpers.event import (
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.const import Platform
 
+from .schedule import SCHEDULE_INTERVAL, SCHEDULE_WEEKLY, WEEKDAYS, parse_times
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_AUTO_SYNC_ENABLED,
     CONF_AUTO_SYNC_INTERVAL_MINUTES,
+    CONF_AUTO_SYNC_MODE,
+    CONF_AUTO_SYNC_TIMES,
+    CONF_AUTO_SYNC_WEEKDAYS,
     CONF_CATALOG,
     CONF_CHUNK_SIZE,
     CONF_DB_PATH,
@@ -40,9 +48,13 @@ from .const import (
     DEFAULT_SYNC_METADATA,
     DEFAULT_SYNC_STATISTICS,
     SYNC_META_LAST_STATS_TS,
+    SYNC_META_METADATA_HASHES,
     CONF_TABLE,
     DEFAULT_AUTO_SYNC_ENABLED,
     DEFAULT_AUTO_SYNC_INTERVAL_MINUTES,
+    DEFAULT_AUTO_SYNC_MODE,
+    DEFAULT_AUTO_SYNC_TIMES,
+    DEFAULT_AUTO_SYNC_WEEKDAYS,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_DB_FILENAME,
     DEFAULT_ENTITY_LIKE,
@@ -162,7 +174,10 @@ def _extras_summary(metadata: dict | None, statistics: dict | None) -> str:
             parts.append(f"{statistics.get('rows', 0):,} statistics")
     if metadata is not None:
         ok, bad = len(metadata.get("tables") or {}), len(metadata.get("errors") or {})
-        parts.append(f"{ok} metadata tables" + (f", {bad} failed" if bad else ""))
+        if not ok and not bad and metadata.get("unchanged"):
+            parts.append("metadata unchanged")
+        else:
+            parts.append(f"{ok} metadata tables" + (f", {bad} failed" if bad else ""))
     return "".join(f", {p}" for p in parts)
 
 
@@ -377,7 +392,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             try:
                 from .metadata import run_metadata_sync
 
-                metadata_result = await run_metadata_sync(request)
+                sync_meta = entry.runtime_data.sync_meta
+                metadata_result = await run_metadata_sync(
+                    request, sync_meta.get(SYNC_META_METADATA_HASHES)
+                )
+                if metadata_result.get("hashes"):
+                    sync_meta[SYNC_META_METADATA_HASHES] = {
+                        **(sync_meta.get(SYNC_META_METADATA_HASHES) or {}),
+                        **metadata_result["hashes"],
+                    }
+                    await store.async_save(sync_meta)
                 for table, table_err in metadata_result["errors"].items():
                     _LOGGER.warning("Metadata sync of %s failed: %s", table, table_err)
             except Exception as err:  # pylint: disable=broad-except
@@ -483,7 +507,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     )
     if auto_sync_enabled:
-        interval = timedelta(minutes=max(1, auto_sync_interval_minutes))
 
         async def _handle_scheduled_sync(_now) -> None:
             try:
@@ -493,15 +516,58 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             except Exception:
                 _LOGGER.exception("Unexpected scheduled hass_databricks sync failure")
 
-        unsub_auto_sync = async_track_time_interval(
-            hass, _handle_scheduled_sync, interval
-        )
-        entry.runtime_data.unsub_auto_sync = unsub_auto_sync
-        _LOGGER.debug(
-            "Automatic sync enabled for %s every %s minutes",
-            entry.entry_id,
-            auto_sync_interval_minutes,
-        )
+        mode = entry.options.get(CONF_AUTO_SYNC_MODE, DEFAULT_AUTO_SYNC_MODE)
+        if mode == SCHEDULE_INTERVAL:
+            interval = timedelta(minutes=max(1, auto_sync_interval_minutes))
+            entry.runtime_data.unsub_auto_sync = async_track_time_interval(
+                hass, _handle_scheduled_sync, interval
+            )
+            _LOGGER.debug(
+                "Automatic sync enabled for %s every %s minutes",
+                entry.entry_id,
+                auto_sync_interval_minutes,
+            )
+        else:
+            try:
+                times = parse_times(
+                    entry.options.get(CONF_AUTO_SYNC_TIMES, DEFAULT_AUTO_SYNC_TIMES)
+                )
+            except ValueError as err:
+                raise ConfigEntryNotReady(f"Invalid sync schedule: {err}") from err
+            days = {
+                WEEKDAYS.index(d)
+                for d in entry.options.get(
+                    CONF_AUTO_SYNC_WEEKDAYS, DEFAULT_AUTO_SYNC_WEEKDAYS
+                )
+                if d in WEEKDAYS
+            }
+
+            async def _handle_timed_sync(now) -> None:
+                if (
+                    mode == SCHEDULE_WEEKLY
+                    and dt_util.as_local(now).weekday() not in days
+                ):
+                    return
+                await _handle_scheduled_sync(now)
+
+            unsubs = [
+                async_track_time_change(
+                    hass, _handle_timed_sync, hour=h, minute=m, second=0
+                )
+                for h, m in times
+            ]
+
+            def _unsub_all() -> None:
+                for unsub in unsubs:
+                    unsub()
+
+            entry.runtime_data.unsub_auto_sync = _unsub_all
+            _LOGGER.debug(
+                "Automatic sync enabled for %s (%s) at %s",
+                entry.entry_id,
+                mode,
+                times,
+            )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
