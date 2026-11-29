@@ -226,7 +226,8 @@ def test_zero_row_snapshot_uses_ddl_and_uploads_nothing(tmp_path):
     assert all(
         "synced_at TIMESTAMP" in c.args[0] for c in target._execute_sql.await_args_list
     )
-    assert result == {"tables": {n: 0 for n in snaps}, "errors": {}}
+    assert result["tables"] == {n: 0 for n in snaps}
+    assert result["errors"] == {}
     assert list(tmp_path.iterdir()) == []  # local staging cleaned up
 
 
@@ -363,3 +364,37 @@ def test_energy_preferences_none_when_energy_not_importable():
     hass = SimpleNamespace(config=SimpleNamespace(components={"energy"}))
     with mock.patch.dict("sys.modules", {"homeassistant.components.energy.data": None}):
         assert asyncio.run(metadata._energy_preferences(hass)) is None
+
+
+def test_unchanged_snapshots_run_no_sql(tmp_path):
+    snaps = {name: [{"k": name}] for name in metadata.TABLE_SCHEMAS}
+    first, _ = _run_sync(tmp_path, snaps)
+    result, target = _run_sync_with_hashes(tmp_path, snaps, first["hashes"])
+    target.create_schema.assert_not_awaited()
+    target._execute_sql.assert_not_awaited()
+    assert result["tables"] == {} and result["hashes"] == {}
+    assert result["unchanged"] == sorted(snaps)
+
+
+def test_only_changed_tables_are_reloaded(tmp_path):
+    snaps = {name: [{"k": name}] for name in metadata.TABLE_SCHEMAS}
+    first, _ = _run_sync(tmp_path, snaps)
+    snaps["ha_floors"] = [{"k": "changed"}]
+    result, target = _run_sync_with_hashes(tmp_path, snaps, first["hashes"])
+    assert list(result["tables"]) == ["ha_floors"]
+    assert target._upload_file.await_count == 1
+    assert "ha_floors" in result["hashes"] and len(result["unchanged"]) == 3
+
+
+def _run_sync_with_hashes(tmp_path, snapshots, hashes):
+    target = mock.MagicMock()
+    target.create_schema = mock.AsyncMock()
+    target._execute_sql = mock.AsyncMock()
+    target._upload_file = mock.AsyncMock()
+    target.delete_volume_folder = mock.AsyncMock()
+    with mock.patch.object(
+        metadata, "collect_snapshots", mock.AsyncMock(return_value=snapshots)
+    ):
+        with mock.patch.object(metadata, "DatabricksTarget", return_value=target):
+            result = asyncio.run(metadata.run_metadata_sync(_request(tmp_path), hashes))
+    return result, target

@@ -201,6 +201,12 @@ def test_options_flow_init_paths():
     result_create = asyncio.run(flow.async_step_init({CONF_CHUNK_SIZE: 2000}))
     assert result_create["type"] == "create_entry"
 
+    result_bad = asyncio.run(flow.async_step_init({"auto_sync_times": "99:00"}))
+    assert result_bad["type"] == "form"
+    assert flow.async_show_form.call_args.kwargs["errors"] == {
+        "auto_sync_times": "invalid_times"
+    }
+
 
 def test_reconfigure_flow_success():
     """Test reconfiguration flow preserves existing data and updates correctly."""

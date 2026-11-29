@@ -99,7 +99,12 @@ If you need to update your Access Token or Move to a different SQL Warehouse:
 - **Keep Local File** (default: `false`): Retain local csv.gz file after upload for debugging
 - **Local Staging Path** (default: `/tmp/`): Directory for temporary staging
 - **Enable Automatic Sync** (default: `true`): Schedule periodic syncs
-- **Sync Interval** (default: `60` minutes): How often automatic syncs run (1–1440 minutes)
+- **Schedule type** (default: `interval`): `interval` runs every N minutes; `daily` runs at fixed local times every day; `weekly` runs at fixed local times on the selected days only
+- **Sync Interval** (default: `60` minutes): How often automatic syncs run in `interval` mode (1–1440 minutes)
+- **Sync times** (default: `03:00`): Comma-separated 24h `HH:MM` local times for `daily`/`weekly` mode, e.g. `03:00, 15:30`
+- **Sync days** (default: Monday): Days used in `weekly` mode
+
+The rooms/floors/entity metadata tables are only rewritten when their content changed since the last successful upload, so an unchanged snapshot costs no warehouse time.
 
 ### Environment Variables
 

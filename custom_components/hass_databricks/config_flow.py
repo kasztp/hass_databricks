@@ -3,11 +3,13 @@
 from __future__ import annotations
 from typing import Any
 import voluptuous as vol
+from homeassistant.helpers import config_validation as cv
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .schedule import SCHEDULE_MODES, WEEKDAYS, parse_times
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_AUTO_SYNC_ENABLED,
@@ -16,6 +18,9 @@ from .const import (
     DEFAULT_SYNC_STATISTICS,
     DEFAULT_SYNC_METADATA,
     CONF_AUTO_SYNC_INTERVAL_MINUTES,
+    CONF_AUTO_SYNC_MODE,
+    CONF_AUTO_SYNC_TIMES,
+    CONF_AUTO_SYNC_WEEKDAYS,
     CONF_CATALOG,
     CONF_CHUNK_SIZE,
     CONF_DBX_VOLUMES_PATH,
@@ -31,6 +36,9 @@ from .const import (
     DEFAULT_LOCAL_PATH,
     DEFAULT_AUTO_SYNC_ENABLED,
     DEFAULT_AUTO_SYNC_INTERVAL_MINUTES,
+    DEFAULT_AUTO_SYNC_MODE,
+    DEFAULT_AUTO_SYNC_TIMES,
+    DEFAULT_AUTO_SYNC_WEEKDAYS,
     DOMAIN,
 )
 
@@ -213,10 +221,18 @@ class HassDataBricksOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
 
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         """Handle options form."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            try:
+                parse_times(
+                    user_input.get(CONF_AUTO_SYNC_TIMES, DEFAULT_AUTO_SYNC_TIMES)
+                )
+            except ValueError:
+                errors[CONF_AUTO_SYNC_TIMES] = "invalid_times"
+            else:
+                return self.async_create_entry(title="", data=user_input)
 
-        current = self.config_entry.options
+        current = user_input or self.config_entry.options
         schema = vol.Schema(
             {
                 vol.Optional(
@@ -256,6 +272,20 @@ class HassDataBricksOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
                         DEFAULT_AUTO_SYNC_INTERVAL_MINUTES,
                     ),
                 ): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
+                vol.Optional(
+                    CONF_AUTO_SYNC_MODE,
+                    default=current.get(CONF_AUTO_SYNC_MODE, DEFAULT_AUTO_SYNC_MODE),
+                ): vol.In(SCHEDULE_MODES),
+                vol.Optional(
+                    CONF_AUTO_SYNC_TIMES,
+                    default=current.get(CONF_AUTO_SYNC_TIMES, DEFAULT_AUTO_SYNC_TIMES),
+                ): str,
+                vol.Optional(
+                    CONF_AUTO_SYNC_WEEKDAYS,
+                    default=current.get(
+                        CONF_AUTO_SYNC_WEEKDAYS, DEFAULT_AUTO_SYNC_WEEKDAYS
+                    ),
+                ): cv.multi_select({d: d.capitalize() for d in WEEKDAYS}),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
