@@ -734,3 +734,19 @@ def test_weekly_schedule_only_fires_on_selected_days():
 def test_invalid_schedule_times_make_setup_retry():
     with pytest.raises(ConfigEntryNotReady):
         _setup_with_schedule({"auto_sync_mode": "daily", "auto_sync_times": "25:99"})
+
+
+def test_metadata_hashes_are_stored_merged_and_passed_back(metadata_sync):
+    DummyStore.initial_data = {"metadata_hashes": {"ha_areas": "old", "ha_floors": "x"}}
+    metadata_sync.return_value = {
+        "tables": {"ha_floors": 1},
+        "errors": {"ha_entities": "boom"},
+        "unchanged": [],
+        "hashes": {"ha_floors": "new"},
+    }
+    _run_handler(_build_entry(), _OK, keep_store=True)
+
+    # previous hashes go in; only the successfully loaded table is updated
+    assert metadata_sync.await_args.args[1] == {"ha_areas": "old", "ha_floors": "x"}
+    saved = DummyStore.instances[0].saved[0]
+    assert saved["metadata_hashes"] == {"ha_areas": "old", "ha_floors": "new"}
